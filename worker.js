@@ -1788,50 +1788,8 @@ var worker_default = {
         const archivedRows = archiveResult.rows.map(function(row) {
           return Object.assign({}, row, { _master_source: "master_orders_archive" });
         });
-
-        // الحالة المعتمدة في سجل اختيار المندوب الفائز هي المرجع النهائي للماستر.
-        // نقرأها لكل أرقام الفواتير في الصفحة، ثم نطبقها على نسختي orders والأرشيف.
-        const masterRows = activeRows.concat(archivedRows);
-        const masterInvoiceNumbers = Array.from(new Set(masterRows.map(function(row) {
-          return String(row.order_number || "").trim();
-        }).filter(Boolean)));
-        if (masterInvoiceNumbers.length) {
-          if (!serviceKey) {
-            return json({ error: "مفتاح الخدمة مطلوب لمزامنة حالة التسليم المعتمدة في الماستر." }, 500);
-          }
-          const winnerHeaders = { apikey: serviceKey, Authorization: "Bearer " + serviceKey };
-          const winnerPath = "/rest/v1/invoice_delivery_winners?order_number=in.(" + masterInvoiceNumbers.map(function(value) {
-            return encodeURIComponent(value);
-          }).join(",") + ")&or=(status.eq.approved,approved_at.not.is.null)&select=order_number,sheet_name,status,approved_at,invoice_key&limit=10000";
-          const winnerResponse = await supabaseRequest(winnerPath, { headers: winnerHeaders });
-          const winnerRows = await winnerResponse.json().catch(function() { return null; });
-          if (!winnerResponse.ok || !Array.isArray(winnerRows)) {
-            console.error("master invoice_delivery_winners lookup failed", {
-              status: winnerResponse.status,
-              response: winnerRows
-            });
-            return json({ error: "تعذر التحقق من حالات التسليم المعتمدة؛ لم يتم عرض حالة قديمة غير مؤكدة." }, 502);
-          }
-          const normalizeMasterInvoice = function(value) {
-            return String(value || "").trim().toUpperCase().replace(/\s+/g, "");
-          };
-          const approvedWinnerKeys = new Set();
-          for (const winner of winnerRows) {
-            const approved = String(winner.status || "").trim().toLowerCase() === "approved" || !!winner.approved_at;
-            if (!approved) continue;
-            const key = normalizeMasterInvoice(winner.order_number) + "|" + String(winner.sheet_name || "").trim().toLowerCase();
-            if (key !== "|") approvedWinnerKeys.add(key);
-          }
-          for (const row of masterRows) {
-            const key = normalizeMasterInvoice(row.order_number) + "|" + String(row.sheet_name || "").trim().toLowerCase();
-            if (approvedWinnerKeys.has(key)) {
-              row.delivery_status = "delivered";
-              row._delivery_winner_approved = true;
-            }
-          }
-        }
         return json({
-          orders: masterRows,
+          orders: activeRows.concat(archivedRows),
           active_count: activeRows.length,
           archived_count: archivedRows.length,
           next_active_after: activeResult.next,
