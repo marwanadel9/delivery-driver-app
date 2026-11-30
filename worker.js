@@ -3084,7 +3084,9 @@ var worker_default = {
         if (Object.prototype.hasOwnProperty.call(order, "sync_revision")) {
           ordersPatch.sync_revision = Math.max(0, Number(order.sync_revision) || 0);
         }
+        const statusRaw = String(ordersPatch.delivery_status || "").toLowerCase();
         const paymentRaw = String(ordersPatch.payment_method || "").trim();
+        // Desktop is authoritative: preserve payment_method exactly as supplied by the computer.
         if (ordersPatch.paid_in_advance === true || /مقدم/.test(paymentRaw)) {
           ordersPatch.paid_in_advance = true;
           archivePatch.paid_in_advance = true;
@@ -3094,12 +3096,72 @@ var worker_default = {
         let updatedOrders = [];
         let updatedArchive = [];
         if (ordersFilter) {
-          const response = await supabaseRequest("/rest/v1/orders?" + ordersFilter, { method: "PATCH", headers: H, body: JSON.stringify(ordersPatch) });
-          updatedOrders = await response.json().catch(function() {
-            return null;
-          });
-          if (!response.ok || !Array.isArray(updatedOrders) || updatedOrders.length !== foundOrders.rows.length) {
-            return json({ error: "\u062A\u0639\u0630\u0631 \u062A\u062D\u062F\u064A\u062B \u0643\u0644 \u0646\u0633\u062E \u0627\u0644\u0645\u0646\u0627\u062F\u064A\u0628\u061B \u0631\u0627\u062C\u0639 \u0642\u0627\u0639\u062F\u0629 \u0627\u0644\u0628\u064A\u0627\u0646\u0627\u062A \u0642\u0628\u0644 \u0625\u0639\u0627\u062F\u0629 \u0627\u0644\u0645\u062D\u0627\u0648\u0644\u0629.", updated_orders: Array.isArray(updatedOrders) ? updatedOrders.length : 0 }, 502);
+          const expectedIds = foundOrders.rows.map((row) => Number(row.id)).filter((id) => Number.isInteger(id) && id > 0);
+          let pendingIds = expectedIds.slice();
+          let verified = false;
+          let lastVerifyRows = [];
+          let lastMissingIds = pendingIds.slice();
+          const sameDbValue = (actual, expected) => {
+            if (actual === expected) return true;
+            if (actual == null || expected == null) return actual == null && expected == null;
+            if (typeof actual === "number" || typeof expected === "number") {
+              const a = Number(actual), b = Number(expected);
+              if (Number.isFinite(a) && Number.isFinite(b)) return a === b;
+            }
+            if (Array.isArray(actual) || Array.isArray(expected) || typeof actual === "object" || typeof expected === "object") {
+              try { return JSON.stringify(actual) === JSON.stringify(expected); } catch (_) { return false; }
+            }
+            return String(actual) === String(expected);
+          };
+          for (let attempt = 0; attempt < 3 && pendingIds.length; attempt++) {
+            const pendingFilter = "id=in.(" + pendingIds.join(",") + ")";
+            const patchResponse = await supabaseRequest("/rest/v1/orders?" + pendingFilter, {
+              method: "PATCH",
+              headers: H,
+              body: JSON.stringify(ordersPatch)
+            });
+            const patchBody = await patchResponse.json().catch(function() { return null; });
+            if (!patchResponse.ok) {
+              return json({
+                error: patchBody && (patchBody.message || patchBody.hint || patchBody.error) || "تعذر حفظ تعديل الكمبيوتر في نسخ المندوبين",
+                updated_orders: expectedIds.length - pendingIds.length,
+                expected_orders: expectedIds.length,
+                supabase_status: patchResponse.status
+              }, 502);
+            }
+            // Re-read target rows; PATCH response counts alone do not confirm persisted values.
+            const verifyResponse = await supabaseRequest("/rest/v1/orders?" + ordersFilter + "&select=*", { headers: H });
+            const verifyRows = await verifyResponse.json().catch(function() { return null; });
+            if (!verifyResponse.ok || !Array.isArray(verifyRows)) {
+              return json({
+                error: verifyRows && (verifyRows.message || verifyRows.hint || verifyRows.error) || "تعذر التحقق من حفظ تعديل الكمبيوتر في نسخ المندوبين",
+                updated_orders: Array.isArray(lastVerifyRows) ? lastVerifyRows.length : 0,
+                expected_orders: expectedIds.length,
+                supabase_status: verifyResponse.status
+              }, 502);
+            }
+            lastVerifyRows = verifyRows;
+            const rowsById = new Map(verifyRows.map((row) => [Number(row.id), row]));
+            const missingRows = foundOrders.rows.filter((expectedRow) => {
+              const actualRow = rowsById.get(Number(expectedRow.id));
+              if (!actualRow) return true;
+              return Object.keys(ordersPatch).some((key) => !sameDbValue(actualRow[key], ordersPatch[key]));
+            });
+            lastMissingIds = missingRows.map((row) => Number(row.id));
+            if (missingRows.length === 0 && verifyRows.length === expectedIds.length) {
+              updatedOrders = verifyRows;
+              verified = true;
+              break;
+            }
+            pendingIds = lastMissingIds;
+          }
+          if (!verified) {
+            return json({
+              error: "لم يتم تأكيد وصول تعديل الكمبيوتر إلى كل نسخ المندوبين بعد 3 محاولات؛ بقيت نسخ تحتاج إلى تحديث",
+              updated_orders: expectedIds.length - lastMissingIds.length,
+              expected_orders: expectedIds.length,
+              pending_order_ids: lastMissingIds
+            }, 502);
           }
         }
         const targetIsDelivered = statusRaw === "delivered" || statusRaw.includes("\u062A\u0645");
