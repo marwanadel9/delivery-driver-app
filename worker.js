@@ -3006,8 +3006,34 @@ var worker_default = {
         ]);
         if (!ordersResp.ok || !Array.isArray(ordersRows)) return json({ error: "\u062A\u0639\u0630\u0631 \u0627\u0644\u0628\u062D\u062B \u0639\u0646 \u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629 \u0641\u064A \u0637\u0644\u0628\u0627\u062A \u0627\u0644\u0645\u0646\u0627\u062F\u064A\u0628", details: ordersRows }, 502);
         if (!archiveResp.ok || !Array.isArray(archiveRows)) return json({ error: "\u062A\u0639\u0630\u0631 \u0627\u0644\u0628\u062D\u062B \u0639\u0646 \u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629 \u0641\u064A \u0623\u0631\u0634\u064A\u0641 \u0627\u0644\u0645\u0627\u0633\u062A\u0631", details: archiveRows }, 502);
-        const foundOrders = matchInvoiceRows(ordersRows, identity);
-        const foundArchive = matchInvoiceRows(archiveRows, identity);
+        /*
+         * الكمبيوتر هو المرجع الأساسي. عند انقطاع الاتصال قد يكون بعض نسخ المندوبين
+         * قد تم تحديثها قبل فشل الطلب؛ لذلك نطابق الهوية القديمة + سجل الهويات السابقة
+         * + الهوية الجديدة، ثم نجمع الصفوف حسب id حتى تصبح إعادة المحاولة آمنة.
+         */
+        const targetIdentity = {
+          order_number: orderNumber,
+          delivery_date: deliveryDate,
+          sheet_name: "ALL",
+          phone: String(order.phone || ""),
+          customer_name: String(order.customer_name || "")
+        };
+        const identityCandidates = [identity]
+          .concat(Array.isArray(body.match_identities) ? body.match_identities.slice(0, 12) : [])
+          .concat([targetIdentity])
+          .filter((candidate) => candidate && typeof candidate === "object" && String(candidate.order_number || "").trim() === orderNumber);
+        const mergeIdentityMatches = (rows) => {
+          const byId = new Map();
+          let ambiguous = false;
+          for (const candidate of identityCandidates) {
+            const match = matchInvoiceRows(rows, candidate);
+            if (match.ambiguous) ambiguous = true;
+            for (const row of match.rows) byId.set(String(row.id), row);
+          }
+          return { rows: Array.from(byId.values()), ambiguous };
+        };
+        const foundOrders = mergeIdentityMatches(ordersRows);
+        const foundArchive = mergeIdentityMatches(archiveRows);
         if (foundOrders.ambiguous || foundArchive.ambiguous) {
           return json({ error: "\u0631\u0642\u0645 \u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629 \u0644\u0647 \u0623\u0643\u062B\u0631 \u0645\u0646 \u0646\u0633\u062E\u0629 \u0648\u0644\u0627 \u064A\u0645\u0643\u0646 \u062A\u062D\u062F\u064A\u062F\u0647\u0627 \u0628\u0623\u0645\u0627\u0646. \u0644\u0645 \u064A\u062A\u0645 \u062A\u0639\u062F\u064A\u0644 \u0623\u064A \u0634\u064A\u0621.", ambiguous_orders: foundOrders.ambiguous, ambiguous_archive: foundArchive.ambiguous }, 409);
         }
