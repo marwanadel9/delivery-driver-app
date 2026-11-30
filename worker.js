@@ -2987,9 +2987,10 @@ var worker_default = {
         if (!orderNumber || !/^[a-zA-Z0-9_-]{1,80}$/.test(orderNumber) || !order || !/^\d{4}-\d{2}-\d{2}$/.test(deliveryDate)) {
           return json({ error: "\u0628\u064A\u0627\u0646\u0627\u062A \u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629 \u0623\u0648 \u062A\u0627\u0631\u064A\u062E \u0627\u0644\u062A\u0648\u0635\u064A\u0644 \u063A\u064A\u0631 \u0635\u062D\u064A\u062D\u0629" }, 400);
         }
-        const serviceKey = String(env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+        const serviceKey = String(env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_SECRET_KEY || "").trim();
         if (!serviceKey) return json({ error: "\u0645\u0641\u062A\u0627\u062D \u0627\u0644\u062E\u062F\u0645\u0629 \u063A\u064A\u0631 \u0645\u0636\u0628\u0648\u0637 \u0641\u064A \u0623\u0633\u0631\u0627\u0631 Worker" }, 500);
-        const H = { apikey: serviceKey, Authorization: "Bearer " + serviceKey, "Content-Type": "application/json", Prefer: "return=representation" };
+        const H = { apikey: serviceKey, "Content-Type": "application/json", Prefer: "return=representation" };
+        if (!serviceKey.startsWith("sb_secret_")) H.Authorization = "Bearer " + serviceKey;
         const lookupPath = "/rest/v1/orders?order_number=eq." + encodeURIComponent(orderNumber) + "&select=id,order_number,sheet_name,delivery_date,phone,customer_name&limit=1000";
         const archiveLookupPath = "/rest/v1/master_orders_archive?order_number=eq." + encodeURIComponent(orderNumber) + "&select=id,order_number,sheet_name,delivery_date,phone,customer_name&limit=1000";
         const [ordersResp, archiveResp] = await Promise.all([
@@ -3097,14 +3098,70 @@ var worker_default = {
         const archiveFilter = invoiceIdFilter(foundArchive.rows);
         let updatedOrders = [];
         let updatedArchive = [];
-        if (ordersFilter) {
-          const response = await supabaseRequest("/rest/v1/orders?" + ordersFilter, { method: "PATCH", headers: H, body: JSON.stringify(ordersPatch) });
-          updatedOrders = await response.json().catch(function() {
-            return null;
+        /* تحقق فعلي من القيم بعد PATCH؛ لا نعتمد على عدد الصفوف في جسم الاستجابة وحده. */
+        const patchRowsAndVerify = async (tableName, sourceRows, patch) => {
+          const ids = sourceRows.map((row) => Number(row.id)).filter((id) => Number.isInteger(id) && id > 0);
+          if (!ids.length) return { success: false, rows: [], expected: sourceRows.length, verified: 0, reason: "no_valid_ids" };
+          const idFilter = "id=in.(" + ids.join(",") + ")";
+          const verificationKeys = Object.keys(patch).filter((key) => key !== "updated_at");
+          const fields = Array.from(new Set(["id"].concat(verificationKeys)));
+          const select = fields.join(",");
+          const matchesPatch = (row) => verificationKeys.every((key) => {
+            const actual = row[key] === undefined ? null : row[key];
+            const expected = patch[key] === undefined ? null : patch[key];
+            if ((key === "total" || key === "delivery_fee") && actual !== null && expected !== null) {
+              return Number.isFinite(Number(actual)) && Number.isFinite(Number(expected)) && Number(actual) === Number(expected);
+            }
+            return farujStableJson(actual) === farujStableJson(expected);
           });
-          if (!response.ok || !Array.isArray(updatedOrders) || updatedOrders.length !== foundOrders.rows.length) {
-            return json({ error: "\u062A\u0639\u0630\u0631 \u062A\u062D\u062F\u064A\u062B \u0643\u0644 \u0646\u0633\u062E \u0627\u0644\u0645\u0646\u0627\u062F\u064A\u0628\u061B \u0631\u0627\u062C\u0639 \u0642\u0627\u0639\u062F\u0629 \u0627\u0644\u0628\u064A\u0627\u0646\u0627\u062A \u0642\u0628\u0644 \u0625\u0639\u0627\u062F\u0629 \u0627\u0644\u0645\u062D\u0627\u0648\u0644\u0629.", updated_orders: Array.isArray(updatedOrders) ? updatedOrders.length : 0 }, 502);
+          const readBack = async () => {
+            const response = await supabaseRequest("/rest/v1/" + tableName + "?" + idFilter + "&select=" + encodeURIComponent(select), { headers: H });
+            const raw = await response.text().catch(() => "");
+            let rows = null;
+            try { rows = raw ? JSON.parse(raw) : null; } catch (_) {}
+            return { ok: response.ok && Array.isArray(rows), status: response.status, rows, raw: raw.slice(0, 1200) };
+          };
+          const firstPatch = await supabaseRequest("/rest/v1/" + tableName + "?" + idFilter, { method: "PATCH", headers: H, body: JSON.stringify(patch) });
+          const firstRaw = await firstPatch.text().catch(() => "");
+          let firstData = null;
+          try { firstData = firstRaw ? JSON.parse(firstRaw) : null; } catch (_) {}
+          let check = await readBack();
+          if (!check.ok) {
+            return { success: false, rows: [], expected: ids.length, verified: 0, patch_status: firstPatch.status, verify_status: check.status, detail: firstData || firstRaw || check.raw };
           }
+          let byId = new Map(check.rows.map((row) => [Number(row.id), row]));
+          let pendingIds = ids.filter((id) => !byId.has(id) || !matchesPatch(byId.get(id)));
+          let attempts = 1;
+          if (pendingIds.length) {
+            attempts = 2;
+            const retryFilter = "id=in.(" + pendingIds.join(",") + ")";
+            await supabaseRequest("/rest/v1/" + tableName + "?" + retryFilter, { method: "PATCH", headers: H, body: JSON.stringify(patch) });
+            check = await readBack();
+            if (!check.ok) {
+              return { success: false, rows: [], expected: ids.length, verified: 0, patch_status: firstPatch.status, verify_status: check.status, detail: check.raw };
+            }
+            byId = new Map(check.rows.map((row) => [Number(row.id), row]));
+            pendingIds = ids.filter((id) => !byId.has(id) || !matchesPatch(byId.get(id)));
+          }
+          const verifiedRows = ids.map((id) => byId.get(id)).filter(Boolean);
+          return {
+            success: pendingIds.length === 0 && verifiedRows.length === ids.length,
+            rows: verifiedRows,
+            expected: ids.length,
+            verified: ids.length - pendingIds.length,
+            pending_ids: pendingIds,
+            attempts,
+            patch_status: firstPatch.status,
+            patch_response_count: Array.isArray(firstData) ? firstData.length : null,
+            patch_detail: firstPatch.ok ? null : firstData || firstRaw
+          };
+        };
+        if (ordersFilter) {
+          const result = await patchRowsAndVerify("orders", foundOrders.rows, ordersPatch);
+          if (!result.success) {
+            return json({ error: "لم يتم تأكيد حفظ تعديل كل نسخ المندوبين بعد المراجعة الفعلية.", updated_orders: result.verified || 0, expected_orders: result.expected, pending_ids: result.pending_ids || [], attempts: result.attempts || 1, supabase_status: result.patch_status, detail: result.detail || result.patch_detail || null }, 502);
+          }
+          updatedOrders = result.rows;
         }
         const targetIsDelivered = statusRaw === "delivered" || statusRaw.includes("\u062A\u0645");
         let archiveManagedByOrderTrigger = false;
@@ -3112,13 +3169,11 @@ var worker_default = {
           if (!targetIsDelivered) {
             return json({ error: "\u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629 \u0645\u0648\u062C\u0648\u062F\u0629 \u0641\u064A \u0627\u0644\u0623\u0631\u0634\u064A\u0641 \u0641\u0642\u0637 \u0648\u0644\u0627 \u062A\u0648\u062C\u062F \u0646\u0633\u062E\u0629 \u0646\u0634\u0637\u0629 \u0639\u0646\u062F \u0627\u0644\u0645\u0646\u0627\u062F\u064A\u0628 \u0644\u0625\u0639\u0627\u062F\u062A\u0647\u0627 \u0625\u0644\u0649 \u0642\u064A\u062F \u0627\u0644\u062A\u0648\u0635\u064A\u0644. \u0644\u0645 \u064A\u062A\u0645 \u0627\u0639\u062A\u0645\u0627\u062F \u0627\u0644\u062A\u0639\u062F\u064A\u0644.", updated_orders: 0, updated_archive: 0 }, 409);
           }
-          const response = await supabaseRequest("/rest/v1/master_orders_archive?" + archiveFilter, { method: "PATCH", headers: H, body: JSON.stringify(archivePatch) });
-          updatedArchive = await response.json().catch(function() {
-            return null;
-          });
-          if (!response.ok || !Array.isArray(updatedArchive) || updatedArchive.length !== foundArchive.rows.length) {
-            return json({ error: "\u062A\u0639\u0630\u0631 \u062A\u062D\u062F\u064A\u062B \u0646\u0633\u062E\u0629 \u0627\u0644\u0623\u0631\u0634\u064A\u0641\u061B \u0631\u0627\u062C\u0639 \u0642\u0627\u0639\u062F\u0629 \u0627\u0644\u0628\u064A\u0627\u0646\u0627\u062A \u0641\u0648\u0631\u064B\u0627.", updated_orders: updatedOrders.length, updated_archive: Array.isArray(updatedArchive) ? updatedArchive.length : 0 }, 502);
+          const result = await patchRowsAndVerify("master_orders_archive", foundArchive.rows, archivePatch);
+          if (!result.success) {
+            return json({ error: "لم يتم تأكيد حفظ تعديل نسخة الأرشيف بعد المراجعة الفعلية.", updated_orders: updatedOrders.length, updated_archive: result.verified || 0, expected_archive: result.expected, pending_ids: result.pending_ids || [], attempts: result.attempts || 1, supabase_status: result.patch_status, detail: result.detail || result.patch_detail || null }, 502);
           }
+          updatedArchive = result.rows;
         } else if (foundOrders.rows.length) {
           archiveManagedByOrderTrigger = true;
         }
