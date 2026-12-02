@@ -1427,7 +1427,7 @@ var worker_default = {
               const key = String(row.order_number || "").trim().toUpperCase().replace(/\s+/g, "") + "|" + String(row.delivery_date || "").slice(0, 10);
               const winner = winnerMap.get(key);
               if (!winner) continue;
-              // لا نفرض حالة التسليم من سجل الفائز؛ delivery_status في orders هو المرجع الحالي.
+              row.delivery_status = "delivered";
               row._delivery_winner = {
                 driver_user_id: winner.driver_user_id || null,
                 driver_name: winner.driver_name || "",
