@@ -1405,7 +1405,7 @@ var worker_default = {
             if (!winnerServiceKey.startsWith("sb_secret_")) winnerHeaders.Authorization = "Bearer " + winnerServiceKey;
             const winnerPath = "/rest/v1/delivery_winners?delivery_date=gte." + encodeURIComponent(dubaiDay) + "&invoice_number=in.(" + invoiceNumbers.map(function(value) {
               return encodeURIComponent(value);
-            }).join(",") + ")&select=invoice_number,delivery_date,order_id,request_id,sheet_name,driver_user_id,driver_name,accepted_at&limit=10000";
+            }).join(",") + ")&select=invoice_number,delivery_date,order_id,sheet_name,driver_user_id,driver_name,accepted_at&limit=10000";
             const winnerResponse = await supabaseRequest(winnerPath, { headers: winnerHeaders });
             const winnerRows = await winnerResponse.json().catch(function() {
               return null;
@@ -1417,50 +1417,16 @@ var worker_default = {
                 status: winnerResponse.status,
                 response: winnerRows
               });
-                      // A delivery_winners row is authoritative only while its original
-            // driver_delivery_requests row still exists and is approved.
-            // This prevents stale/orphaned winner rows from changing an order
-            // that has since been returned to "out".
-            const winnerRequestIds = Array.from(new Set(winnerRows
-              .map(function(winner) { return Number(winner.request_id); })
-              .filter(function(id) { return Number.isInteger(id) && id > 0; })));
-            const approvedRequestMap = new Map();
-            if (winnerRequestIds.length) {
-              const approvedPath = "/rest/v1/driver_delivery_requests?status=eq.approved&id=in.(" +
-                winnerRequestIds.join(",") +
-                ")&select=id,order_id,invoice_number,sheet_name,driver_user_id,driver_name,processed_at&limit=10000";
-              const approvedResponse = await supabaseRequest(approvedPath, { headers: winnerHeaders });
-              const approvedRows = await approvedResponse.json().catch(function() { return null; });
-              if (approvedResponse.ok && Array.isArray(approvedRows)) {
-                for (const approved of approvedRows) {
-                  approvedRequestMap.set(Number(approved.id), approved);
-                }
-              } else {
-                // If approval verification fails, do not infer delivered status
-                // from delivery_winners alone.
-                console.error("delivery request verification failed", {
-                  status: approvedResponse.status,
-                  response: approvedRows
-                });
-              }
-            }
+            } else {
             const winnerMap = /* @__PURE__ */ new Map();
             for (const winner of winnerRows) {
-              const requestId = Number(winner.request_id);
-              const approved = approvedRequestMap.get(requestId);
-              if (!approved) continue;
-              if (Number(approved.order_id) !== Number(winner.order_id)) continue;
-              const invoice = String(winner.invoice_number || "").trim().toUpperCase().replace(/\s+/g, "");
-              const approvedInvoice = String(approved.invoice_number || "").trim().toUpperCase().replace(/\s+/g, "");
-              if (!invoice || invoice !== approvedInvoice) continue;
-              if (String(approved.sheet_name || "") !== String(winner.sheet_name || "")) continue;
-              const key = invoice + "|" + String(winner.delivery_date || "").slice(0, 10);
+              const key = String(winner.invoice_number || "").trim().toUpperCase().replace(/\s+/g, "") + "|" + String(winner.delivery_date || "").slice(0, 10);
               if (key !== "|") winnerMap.set(key, winner);
             }
             for (const row of orders) {
               const key = String(row.order_number || "").trim().toUpperCase().replace(/\s+/g, "") + "|" + String(row.delivery_date || "").slice(0, 10);
               const winner = winnerMap.get(key);
-              if (!winner || Number(winner.order_id) !== Number(row.id)) continue;
+              if (!winner) continue;
               row.delivery_status = "delivered";
               row._delivery_winner = {
                 driver_user_id: winner.driver_user_id || null,
@@ -1468,7 +1434,7 @@ var worker_default = {
                 accepted_at: winner.accepted_at || null,
                 sheet_name: winner.sheet_name || ""
               };
-              row._delivered_by_other = String(winner.driver_user_id || "").toLowerCase() !== String(auth.user.id || "").toLowerCase();owerCase();
+              row._delivered_by_other = String(winner.driver_user_id || "").toLowerCase() !== String(auth.user.id || "").toLowerCase();
             }
             }
           }
