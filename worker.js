@@ -2,7 +2,7 @@ var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 
 // worker.js
-var SUPABASE_URL = "https://db-local.farujalzain.com";
+var SUPABASE_URL = "https://wnfibznjxihilgfedfij.supabase.co";
 var DRIVER_EMAILS = {
   zain: "nasegypt9@gmail.com",
   zain2: "moomaro990@gmail.com"
@@ -42,9 +42,6 @@ function checkSecrets(env) {
   if (!env.EXCEL_SYNC_SECRET) {
     return "EXCEL_SYNC_SECRET";
   }
-  if (!env.CF_ACCESS_CLIENT_ID || !env.CF_ACCESS_CLIENT_SECRET) {
-    return "CF_ACCESS_CLIENT_ID / CF_ACCESS_CLIENT_SECRET";
-  }
   return null;
 }
 __name(checkSecrets, "checkSecrets");
@@ -70,17 +67,11 @@ async function makeSharedInvoiceKey(row) {
   }).join("");
 }
 __name(makeSharedInvoiceKey, "makeSharedInvoiceKey");
-async function supabaseRequest(path, options, env) {
+async function supabaseRequest(path, options) {
   const opts = options || {};
-  const clientId = String(env && env.CF_ACCESS_CLIENT_ID || "").trim();
-  const clientSecret = String(env && env.CF_ACCESS_CLIENT_SECRET || "").trim();
-  if (!clientId || !clientSecret) throw new Error("Cloudflare Access credentials are not configured");
-  const headers = new Headers(opts.headers || {});
-  headers.set("CF-Access-Client-Id", clientId);
-  headers.set("CF-Access-Client-Secret", clientSecret);
   return fetch(SUPABASE_URL + path, {
     method: opts.method || "GET",
-    headers,
+    headers: opts.headers || {},
     body: opts.body
   });
 }
@@ -187,7 +178,7 @@ async function farujServiceHeaders(env) {
 __name(farujServiceHeaders, "farujServiceHeaders");
 async function farujRpc(env, name, args) {
   const h = await farujServiceHeaders(env);
-  const r = await supabaseRequest("/rest/v1/rpc/" + name, { method: "POST", headers: h, body: JSON.stringify(args) }, env);
+  const r = await supabaseRequest("/rest/v1/rpc/" + name, { method: "POST", headers: h, body: JSON.stringify(args) });
   const d = await r.json().catch(() => null);
   if (!r.ok) throw new Error(d && (d.message || d.details || d.hint) || "Supabase RPC failed: " + r.status);
   return d;
@@ -202,7 +193,7 @@ async function farujReadSharedStateChunked(env) {
       method: "POST",
       headers,
       body: JSON.stringify({ p_offset: offset, p_limit: chunkSize })
-    }, env);
+    });
     const result = await response.json().catch(() => null);
     if (!response.ok || !result || typeof result !== "object") {
       const detail = result && (result.message || result.details || result.hint || result.error);
@@ -255,7 +246,7 @@ function farujStableJson(value) {
 __name(farujStableJson, "farujStableJson");
 async function farujMigrationState(env) {
   const h = await farujServiceHeaders(env);
-  const r = await supabaseRequest("/rest/v1/faruj_customer_location_migration_v4?id=eq.1&select=*", { headers: h }, env);
+  const r = await supabaseRequest("/rest/v1/faruj_customer_location_migration_v4?id=eq.1&select=*", { headers: h });
   const d = await r.json().catch(() => null);
   if (!r.ok || !Array.isArray(d) || !d.length) throw new Error("\u062C\u062F\u0648\u0644 \u062A\u0647\u064A\u0626\u0629 \u0645\u0648\u0627\u0642\u0639 \u0627\u0644\u0639\u0645\u0644\u0627\u0621 \u063A\u064A\u0631 \u062C\u0627\u0647\u0632\u061B \u0634\u063A\u0651\u0644 \u0645\u0644\u0641 SQL v4 \u0623\u0648\u0644\u064B\u0627");
   return d[0];
@@ -284,7 +275,7 @@ async function farujRegisteredLocationCodes(env, customerCodes) {
   if (!codes.length) return out;
   const h = await farujServiceHeaders(env);
   for (const code of codes) {
-    const r = await supabaseRequest("/rest/v1/faruj_customer_location_registry_v4?customer_code=eq." + encodeURIComponent(code) + "&select=customer_code,original_url&limit=1", { headers: h }, env);
+    const r = await supabaseRequest("/rest/v1/faruj_customer_location_registry_v4?customer_code=eq." + encodeURIComponent(code) + "&select=customer_code,original_url&limit=1", { headers: h });
     const d = await r.json().catch(() => null);
     if (!r.ok || !Array.isArray(d)) throw new Error("\u062A\u0639\u0630\u0631 \u0642\u0631\u0627\u0621\u0629 \u0633\u062C\u0644 \u0627\u0644\u0645\u0648\u0642\u0639 \u0644\u0644\u0639\u0645\u064A\u0644 " + code + "\u061B \u0623\u0648\u0642\u0641\u0646\u0627 \u0627\u0644\u0627\u0633\u062A\u0643\u0645\u0627\u0644 \u062F\u0648\u0646 \u062A\u063A\u064A\u064A\u0631 \u0627\u0644\u0631\u0648\u0627\u0628\u0637");
     if (d.length) out.set(String(d[0].customer_code || "").trim(), String(d[0].original_url || "").trim());
@@ -295,7 +286,7 @@ __name(farujRegisteredLocationCodes, "farujRegisteredLocationCodes");
 async function farujWriteMigrationCAS(env, patch, expectedUpdatedAt) {
   const h = await farujServiceHeaders(env);
   const q = "/rest/v1/faruj_customer_location_migration_v4?id=eq.1&updated_at=eq." + encodeURIComponent(String(expectedUpdatedAt || ""));
-  const r = await supabaseRequest(q, { method: "PATCH", headers: Object.assign({}, h, { Prefer: "return=representation" }), body: JSON.stringify(Object.assign({}, patch, { updated_at: (/* @__PURE__ */ new Date()).toISOString() })) }, env);
+  const r = await supabaseRequest(q, { method: "PATCH", headers: Object.assign({}, h, { Prefer: "return=representation" }), body: JSON.stringify(Object.assign({}, patch, { updated_at: (/* @__PURE__ */ new Date()).toISOString() })) });
   const d = await r.json().catch(() => null);
   if (!r.ok || !Array.isArray(d) || !d.length) throw new Error("\u062A\u063A\u064A\u0631 \u0633\u062C\u0644 \u0627\u0644\u0645\u0631\u0627\u062C\u0639\u0629 \u0645\u0646 \u0637\u0644\u0628 \u0622\u062E\u0631\u061B \u0644\u0645 \u0646\u0639\u062A\u0645\u062F \u0646\u062A\u064A\u062C\u0629 \u0645\u062A\u0639\u0627\u0631\u0636\u0629. \u0623\u0639\u062F \u0642\u0631\u0627\u0621\u0629 \u0627\u0644\u062D\u0627\u0644\u0629.");
   return d[0];
@@ -322,7 +313,7 @@ async function broadcastOrdersChanged(env, source) {
           }
         }]
       })
-    }, env);
+    });
     if (!response.ok) {
       try {
         console.error("Realtime broadcast failed:", response.status, await response.text());
@@ -340,7 +331,7 @@ async function broadcastOrdersChanged(env, source) {
   }
 }
 __name(broadcastOrdersChanged, "broadcastOrdersChanged");
-async function getUser(token, anonKey, env) {
+async function getUser(token, anonKey) {
   if (!token || !anonKey) {
     return null;
   }
@@ -349,7 +340,7 @@ async function getUser(token, anonKey, env) {
       apikey: anonKey,
       Authorization: "Bearer " + token
     }
-  }, env);
+  });
   if (!response.ok) {
     return null;
   }
@@ -358,7 +349,7 @@ async function getUser(token, anonKey, env) {
   });
 }
 __name(getUser, "getUser");
-async function getDriverInfo(token, anonKey, userId, env) {
+async function getDriverInfo(token, anonKey, userId) {
   if (!token || !anonKey || !userId) {
     return null;
   }
@@ -368,7 +359,7 @@ async function getDriverInfo(token, anonKey, userId, env) {
       apikey: anonKey,
       Authorization: "Bearer " + token
     }
-  }, env);
+  });
   if (!response.ok) {
     return null;
   }
@@ -395,7 +386,7 @@ async function requireDriver(request, env) {
   const user = await getUser(
     token,
     env.SUPABASE_ANON_KEY
-  , env);
+  );
   if (!user || !user.id) {
     return {
       error: "\u0627\u0646\u062A\u0647\u062A \u0627\u0644\u062C\u0644\u0633\u0629",
@@ -406,7 +397,7 @@ async function requireDriver(request, env) {
     token,
     env.SUPABASE_ANON_KEY,
     user.id
-  , env);
+  );
   if (!driver) {
     return {
       error: "\u0627\u0644\u0645\u0646\u062F\u0648\u0628 \u063A\u064A\u0631 \u0645\u0633\u062C\u0644",
@@ -431,7 +422,7 @@ async function requireMaster(request, env) {
   const user = await getUser(
     token,
     env.SUPABASE_ANON_KEY
-  , env);
+  );
   if (!user || !user.id) {
     return {
       error: "\u0627\u0646\u062A\u0647\u062A \u0627\u0644\u062C\u0644\u0633\u0629",
@@ -444,7 +435,7 @@ async function requireMaster(request, env) {
       apikey: env.SUPABASE_ANON_KEY,
       Authorization: "Bearer " + token
     }
-  }, env);
+  });
   if (!response.ok) {
     return {
       error: "\u062A\u0639\u0630\u0631 \u0627\u0644\u062A\u062D\u0642\u0642 \u0645\u0646 \u0635\u0644\u0627\u062D\u064A\u0627\u062A \u0627\u0644\u0645\u0627\u0633\u062A\u0631",
@@ -581,7 +572,7 @@ async function clearGatePhotosForInvoice(invoiceNumber, env) {
   const rowsResponse = await supabaseRequest(
     "/rest/v1/orders?order_number=eq." + encodedInvoice + "&select=id,order_number,gate_photo_url,gate_photo_urls",
     { headers }
-  , env);
+  );
   const rows = await rowsResponse.json().catch(function() {
     return null;
   });
@@ -632,7 +623,7 @@ async function clearGatePhotosForInvoice(invoiceNumber, env) {
         headers: Object.assign({}, headers, { "Content-Type": "application/json" }),
         body: JSON.stringify({ prefixes: paths })
       }
-    , env);
+    );
     const storageData = await storageResponse.json().catch(function() {
       return null;
     });
@@ -644,12 +635,12 @@ async function clearGatePhotosForInvoice(invoiceNumber, env) {
   const ordersPatch = await supabaseRequest(
     "/rest/v1/orders?order_number=eq." + encodedInvoice,
     { method: "PATCH", headers: Object.assign({}, headers, { "Content-Type": "application/json", Prefer: "return=minimal" }), body: clearBody }
-  , env);
+  );
   if (!ordersPatch.ok) throw new Error("\u062A\u0645 \u062D\u0630\u0641 \u0627\u0644\u0635\u0648\u0631 \u0645\u0646 \u0627\u0644\u062A\u062E\u0632\u064A\u0646 \u0644\u0643\u0646 \u062A\u0639\u0630\u0631 \u0645\u0633\u062D \u0631\u0648\u0627\u0628\u0637 \u0627\u0644\u0637\u0644\u0628\u0627\u062A");
   const archivePatch = await supabaseRequest(
     "/rest/v1/master_orders_archive?order_number=eq." + encodedInvoice,
     { method: "PATCH", headers: Object.assign({}, headers, { "Content-Type": "application/json", Prefer: "return=minimal" }), body: clearBody }
-  , env);
+  );
   if (!archivePatch.ok && archivePatch.status !== 404) {
     throw new Error("\u062A\u0645 \u062A\u062D\u062F\u064A\u062B \u0627\u0644\u0637\u0644\u0628\u0627\u062A \u0644\u0643\u0646 \u062A\u0639\u0630\u0631 \u0645\u0633\u062D \u0631\u0648\u0627\u0628\u0637 \u0635\u0648\u0631 \u0623\u0631\u0634\u064A\u0641 \u0627\u0644\u0645\u0627\u0633\u062A\u0631");
   }
@@ -1125,7 +1116,7 @@ var worker_default = {
               password
             })
           }
-        , env);
+        );
         const authData = await authResponse.json().catch(function() {
           return {};
         });
@@ -1141,7 +1132,7 @@ var worker_default = {
           authData.access_token,
           env.SUPABASE_ANON_KEY,
           authData.user && authData.user.id
-        , env);
+        );
         if (!driver) {
           return json(
             {
@@ -1195,7 +1186,7 @@ var worker_default = {
               password
             })
           }
-        , env);
+        );
         const authData = await authResponse.json().catch(function() {
           return {};
         });
@@ -1210,7 +1201,7 @@ var worker_default = {
         const user = await getUser(
           authData.access_token,
           env.SUPABASE_ANON_KEY
-        , env);
+        );
         if (!user || !user.id) {
           return json(
             {
@@ -1228,7 +1219,7 @@ var worker_default = {
               Authorization: "Bearer " + authData.access_token
             }
           }
-        , env);
+        );
         const masterRows = await masterResponse.json().catch(function() {
           return [];
         });
@@ -1276,7 +1267,7 @@ var worker_default = {
               refresh_token: refreshToken
             })
           }
-        , env);
+        );
         const authData = await authResponse.json().catch(function() {
           return {};
         });
@@ -1292,7 +1283,7 @@ var worker_default = {
           authData.access_token,
           env.SUPABASE_ANON_KEY,
           authData.user && authData.user.id
-        , env);
+        );
         if (!driver) {
           return json(
             {
@@ -1335,7 +1326,7 @@ var worker_default = {
         const ordersResponse = await supabaseRequest(
           "/rest/v1/orders?select=id,order_number,created_at,customer_name,total,delivery_date&sheet_name=eq." + encodeURIComponent(sheet) + "&id=in.(" + orderIds.join(",") + ")",
           { headers: { apikey: serviceKey, Authorization: "Bearer " + serviceKey } }
-        , env);
+        );
         const ownedOrders = await ordersResponse.json().catch(function() {
           return [];
         });
@@ -1361,7 +1352,7 @@ var worker_default = {
         const saveResponse = await supabaseRequest(
           "/rest/v1/driver_invoice_order_shared?on_conflict=invoice_key",
           { method: "POST", headers: { apikey: serviceKey, Authorization: "Bearer " + serviceKey, "Content-Type": "application/json", Prefer: "resolution=merge-duplicates,return=representation" }, body: JSON.stringify(sortRows) }
-        , env);
+        );
         const savedRows = await saveResponse.json().catch(function() {
           return [];
         });
@@ -1392,7 +1383,7 @@ var worker_default = {
               Authorization: "Bearer " + auth.token
             }
           }
-        , env);
+        );
         const orders = await ordersResponse.json().catch(function() {
           return [];
         });
@@ -1415,7 +1406,7 @@ var worker_default = {
             const winnerPath = "/rest/v1/delivery_winners?delivery_date=gte." + encodeURIComponent(dubaiDay) + "&invoice_number=in.(" + invoiceNumbers.map(function(value) {
               return encodeURIComponent(value);
             }).join(",") + ")&select=invoice_number,delivery_date,order_id,sheet_name,driver_user_id,driver_name,accepted_at&limit=10000";
-            const winnerResponse = await supabaseRequest(winnerPath, { headers: winnerHeaders }, env);
+            const winnerResponse = await supabaseRequest(winnerPath, { headers: winnerHeaders });
             const winnerRows = await winnerResponse.json().catch(function() {
               return null;
             });
@@ -1474,7 +1465,7 @@ var worker_default = {
             const departureResponse = await supabaseRequest(
               "/rest/v1/driver_departures?order_id=in.(" + ids.join(",") + ")&select=order_id,departed_at",
               { headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, Authorization: "Bearer " + env.SUPABASE_SERVICE_ROLE_KEY } }
-            , env);
+            );
             const departureRows = await departureResponse.json().catch(function() {
               return [];
             });
@@ -1498,7 +1489,7 @@ var worker_default = {
                 return encodeURIComponent(v);
               }).join(",") + ")&select=order_number,location_url",
               { headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, Authorization: "Bearer " + env.SUPABASE_SERVICE_ROLE_KEY } }
-            , env);
+            );
             const locRows = await locResponse.json().catch(function() {
               return [];
             });
@@ -1520,7 +1511,7 @@ var worker_default = {
           const sortResponse = await supabaseRequest(
             "/rest/v1/driver_invoice_order_shared?select=invoice_key,sort_position",
             { headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, Authorization: "Bearer " + env.SUPABASE_SERVICE_ROLE_KEY } }
-          , env);
+          );
           const sortRows = await sortResponse.json().catch(function() {
             return [];
           });
@@ -1574,7 +1565,7 @@ var worker_default = {
           const query = "?select=*&id=gt." + afterId + "&order=id.asc&limit=" + pageSize;
           const response = await supabaseRequest("/rest/v1/" + tableName + query, {
             headers: masterReadHeaders
-          }, env);
+          });
           const rows = await response.json().catch(function() {
             return null;
           });
@@ -1636,7 +1627,7 @@ var worker_default = {
               Authorization: "Bearer " + env.SUPABASE_SERVICE_ROLE_KEY
             }
           }
-        , env);
+        );
         const balances = await response.json().catch(function() {
           return null;
         });
@@ -1657,7 +1648,7 @@ var worker_default = {
         const orderResponse = await supabaseRequest(
           "/rest/v1/orders?id=eq." + encodeURIComponent(orderId) + "&sheet_name=eq." + encodeURIComponent(auth.driver.sheet_name) + "&select=id,order_number,customer_name,phone,emirate,area,total,sheet_name,delivery_date&limit=1",
           { headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, Authorization: "Bearer " + env.SUPABASE_SERVICE_ROLE_KEY } }
-        , env);
+        );
         const orderRows = await orderResponse.json().catch(function() {
           return null;
         });
@@ -1669,7 +1660,7 @@ var worker_default = {
         const existingResponse = await supabaseRequest(
           "/rest/v1/driver_departures?order_id=eq." + encodeURIComponent(orderId) + "&select=order_id,departed_at&limit=1",
           { headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, Authorization: "Bearer " + env.SUPABASE_SERVICE_ROLE_KEY } }
-        , env);
+        );
         const existingRows = await existingResponse.json().catch(function() {
           return null;
         });
@@ -1680,13 +1671,13 @@ var worker_default = {
           method: "POST",
           headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, Authorization: "Bearer " + env.SUPABASE_SERVICE_ROLE_KEY, "Content-Type": "application/json", Prefer: "return=representation" },
           body: JSON.stringify({ order_id: order.id, invoice_number: String(order.order_number || order.id), customer_name: String(order.customer_name || ""), phone: String(order.phone || ""), emirate: String(order.emirate || ""), area: String(order.area || ""), total: Number(order.total) || 0, sheet_name: String(auth.driver.sheet_name || ""), driver_name: String(auth.driver.mandoub_name || ""), driver_user_id: auth.user.id, departed_at: departedAt })
-        }, env);
+        });
         const insertData = await insertResponse.json().catch(function() {
           return null;
         });
         if (!insertResponse.ok) {
           if (insertResponse.status === 409) {
-            const retryResponse = await supabaseRequest("/rest/v1/driver_departures?order_id=eq." + encodeURIComponent(orderId) + "&select=departed_at&limit=1", { headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, Authorization: "Bearer " + env.SUPABASE_SERVICE_ROLE_KEY } }, env);
+            const retryResponse = await supabaseRequest("/rest/v1/driver_departures?order_id=eq." + encodeURIComponent(orderId) + "&select=departed_at&limit=1", { headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, Authorization: "Bearer " + env.SUPABASE_SERVICE_ROLE_KEY } });
             const retryRows = await retryResponse.json().catch(function() {
               return [];
             });
@@ -1702,7 +1693,7 @@ var worker_default = {
         if (!env.SUPABASE_SERVICE_ROLE_KEY) return json({ error: "\u0625\u0639\u062F\u0627\u062F \u0625\u0634\u0639\u0627\u0631\u0627\u062A \u0627\u0644\u062A\u062D\u0631\u0643 \u063A\u064A\u0631 \u0645\u0643\u062A\u0645\u0644" }, 500);
         const response = await supabaseRequest("/rest/v1/driver_departures?select=*&order=departed_at.desc&limit=100", {
           headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, Authorization: "Bearer " + env.SUPABASE_SERVICE_ROLE_KEY }
-        }, env);
+        });
         const rows = await response.json().catch(function() {
           return null;
         });
@@ -1736,7 +1727,7 @@ var worker_default = {
         const sourceResponse = await supabaseRequest(
           "/rest/v1/orders?id=eq." + encodeURIComponent(orderId) + "&sheet_name=eq." + encodeURIComponent(auth.driver.sheet_name) + "&select=id,order_number,customer_name,sheet_name,paid_in_advance,delivery_status,delivery_date&limit=1",
           { headers: paymentHeaders }
-        , env);
+        );
         const sourceRows = await sourceResponse.json().catch(function() {
           return null;
         });
@@ -1762,7 +1753,7 @@ var worker_default = {
         const duplicatesResponse = await supabaseRequest(
           "/rest/v1/orders?order_number=eq." + encodeURIComponent(invoiceNumber) + "&select=id",
           { headers: paymentHeaders }
-        , env);
+        );
         const duplicateRows = await duplicatesResponse.json().catch(function() {
           return null;
         });
@@ -1779,7 +1770,7 @@ var worker_default = {
             }),
             body: JSON.stringify({ payment_method: paymentMethod })
           }
-        , env);
+        );
         const updatedOrders = await updateOrdersResponse.json().catch(function() {
           return null;
         });
@@ -1796,7 +1787,7 @@ var worker_default = {
             }),
             body: JSON.stringify({ payment_method: paymentMethod })
           }
-        , env);
+        );
         const archiveData = await archiveResponse.json().catch(function() {
           return null;
         });
@@ -1828,7 +1819,7 @@ var worker_default = {
         const orderResponse = await supabaseRequest(
           "/rest/v1/orders?id=eq." + encodeURIComponent(orderId) + "&sheet_name=eq." + encodeURIComponent(auth.driver.sheet_name) + "&select=id,order_number,customer_name,sheet_name,delivery_status,paid_in_advance,delivery_date&limit=1",
           { headers: serviceHeaders }
-        , env);
+        );
         const orderRows = await orderResponse.json().catch(function() {
           return null;
         });
@@ -1859,7 +1850,7 @@ var worker_default = {
               requested_at: requestedAt
             })
           }
-        , env);
+        );
         const requestData = await requestResponse.json().catch(function() {
           return null;
         });
@@ -1916,7 +1907,7 @@ var worker_default = {
               p_order: order
             })
           }
-        , env);
+        );
         let rpcData = await rpcResponse.json().catch(function() {
           return null;
         });
@@ -1939,7 +1930,7 @@ var worker_default = {
                 },
                 body: JSON.stringify(directPatch)
               }
-            , env);
+            );
             const archRows = await archResp.json().catch(function() {
               return null;
             });
@@ -1962,7 +1953,7 @@ var worker_default = {
                     },
                     body: JSON.stringify(directPatch)
                   }
-                , env);
+                );
                 const archRows2 = await archResp2.json().catch(function() {
                   return null;
                 });
@@ -2025,7 +2016,7 @@ var worker_default = {
           const ordersPaymentResponse = await supabaseRequest(
             "/rest/v1/orders?id=" + encodeURIComponent(idFilter),
             { method: "PATCH", headers: serviceHeaders, body: paymentBody }
-          , env);
+          );
           if (!ordersPaymentResponse.ok) {
             const paymentError = await ordersPaymentResponse.json().catch(function() {
               return null;
@@ -2035,7 +2026,7 @@ var worker_default = {
           const archivePaymentResponse = await supabaseRequest(
             "/rest/v1/master_orders_archive?id=" + encodeURIComponent(idFilter),
             { method: "PATCH", headers: serviceHeaders, body: paymentBody }
-          , env);
+          );
           if (!archivePaymentResponse.ok) {
             const paymentError = await archivePaymentResponse.json().catch(function() {
               return null;
@@ -2107,7 +2098,7 @@ var worker_default = {
               },
               body: JSON.stringify(archivePatchBody)
             }
-          , env);
+          );
           if (!archivePatchResponse.ok) {
             const archiveError = await archivePatchResponse.json().catch(function() {
               return null;
@@ -2160,7 +2151,7 @@ var worker_default = {
               p_order_id: orderId
             })
           }
-        , env);
+        );
         const rpcData = await rpcResponse.json().catch(function() {
           return null;
         });
@@ -2175,7 +2166,7 @@ var worker_default = {
                 Prefer: "return=representation"
               }
             }
-          , env);
+          );
           const archivedRows = await archiveDeleteResponse2.json().catch(function() {
             return [];
           });
@@ -2203,7 +2194,7 @@ var worker_default = {
               Prefer: "return=representation"
             }
           }
-        , env);
+        );
         if (!archiveDeleteResponse.ok) {
           const archiveError = await archiveDeleteResponse.json().catch(function() {
             return null;
@@ -2247,7 +2238,7 @@ var worker_default = {
               p_received: received
             })
           }
-        , env);
+        );
         const rpcData = await rpcResponse.json().catch(function() {
           return null;
         });
@@ -2286,7 +2277,7 @@ var worker_default = {
           Authorization: "Bearer " + serviceKey
         };
         const queryPath = "/rest/v1/orders?order_number=eq." + encodeURIComponent(invoiceNumber) + "&select=id,order_number,gate_photo_url,gate_photo_urls";
-        const ordersResponse = await supabaseRequest(queryPath, { headers: authHeaders }, env);
+        const ordersResponse = await supabaseRequest(queryPath, { headers: authHeaders });
         const ordersData = await ordersResponse.json().catch(function() {
           return null;
         });
@@ -2345,7 +2336,7 @@ var worker_default = {
               }),
               body: JSON.stringify({ prefixes })
             }
-          , env);
+          );
           const deleteData = await deleteResponse.json().catch(function() {
             return null;
           });
@@ -2366,7 +2357,7 @@ var worker_default = {
             }),
             body: JSON.stringify({ gate_photo_url: null, gate_photo_urls: [] })
           }
-        , env);
+        );
         const patchData = await patchResponse.json().catch(function() {
           return null;
         });
@@ -2386,7 +2377,7 @@ var worker_default = {
             }),
             body: JSON.stringify({ gate_photo_url: null, gate_photo_urls: [] })
           }
-        , env);
+        );
         if (!archiveResponse.ok && archiveResponse.status !== 404) {
           return json({
             error: "\u062A\u0645 \u062A\u062D\u062F\u064A\u062B \u0627\u0644\u0637\u0644\u0628\u0627\u062A\u060C \u0644\u0643\u0646 \u062A\u0639\u0630\u0631 \u0645\u0633\u062D \u0631\u0627\u0628\u0637 \u0627\u0644\u0635\u0648\u0631\u0629 \u0645\u0646 \u0623\u0631\u0634\u064A\u0641 \u0627\u0644\u0645\u0627\u0633\u062A\u0631",
@@ -2479,7 +2470,7 @@ var worker_default = {
               "Cache-Control": "3600"
             },
             body: await file.arrayBuffer()
-          }, env);
+          });
           const uploadData = await uploadResponse.json().catch(function() {
             return null;
           });
@@ -2554,7 +2545,7 @@ var worker_default = {
             },
             body: JSON.stringify(balances)
           }
-        , env);
+        );
         const balanceData = await balanceResponse.json().catch(function() {
           return null;
         });
@@ -2592,7 +2583,7 @@ var worker_default = {
           const response = await supabaseRequest(
             "/rest/v1/" + table + "?select=order_number,sync_revision&order_number=in." + encodeURIComponent(inFilter),
             { headers }
-          , env);
+          );
           const rows = await response.json().catch(function() {
             return null;
           });
@@ -2680,7 +2671,7 @@ var worker_default = {
               p_orders: orders
             })
           }
-        , env);
+        );
         const rpcData = await rpcResponse.json().catch(function() {
           return null;
         });
@@ -2739,7 +2730,7 @@ var worker_default = {
         const r = await supabaseRequest(
           "/rest/v1/orders?select=order_number,sheet_name,payment_method,delivery_status,paid_in_advance,bank_transfer_received&order=order_number.asc",
           { headers: H }
-        , env);
+        );
         const rows = await r.json().catch(function() {
           return null;
         });
@@ -2787,7 +2778,7 @@ var worker_default = {
         const H = { apikey: serviceKey };
         if (!serviceKey.startsWith("sb_secret_")) H.Authorization = "Bearer " + serviceKey;
         const reqPath = "/rest/v1/driver_delivery_requests?status=eq.approved&processed_at=gte." + encodeURIComponent(startIso) + "&processed_at=lt." + encodeURIComponent(endIso) + "&select=id,order_id,invoice_number,sheet_name,driver_user_id,driver_name,requested_at,processed_at&order=processed_at.asc&limit=5000";
-        const reqRes = await supabaseRequest(reqPath, { headers: H }, env);
+        const reqRes = await supabaseRequest(reqPath, { headers: H });
         const approved = await reqRes.json().catch(function() {
           return null;
         });
@@ -2806,8 +2797,8 @@ var worker_default = {
         if (ids.length) {
           const idList = ids.join(",");
           const [ordersRes, archiveRes] = await Promise.all([
-            supabaseRequest("/rest/v1/orders?id=in.(" + idList + ")&select=id,order_number,customer_name,total,payment_method", { headers: H }, env),
-            supabaseRequest("/rest/v1/master_orders_archive?id=in.(" + idList + ")&select=id,order_number,customer_name,total,payment_method", { headers: H }, env)
+            supabaseRequest("/rest/v1/orders?id=in.(" + idList + ")&select=id,order_number,customer_name,total,payment_method", { headers: H }),
+            supabaseRequest("/rest/v1/master_orders_archive?id=in.(" + idList + ")&select=id,order_number,customer_name,total,payment_method", { headers: H })
           ]);
           const [orders, archive] = await Promise.all([
             ordersRes.json().catch(function() {
@@ -2885,7 +2876,7 @@ var worker_default = {
               "Content-Type": "application/json"
             }
           }
-        , env);
+        );
         const data = await rpcResponse.json().catch(function() {
           return null;
         });
@@ -2904,7 +2895,7 @@ var worker_default = {
         const requestsResponse = await supabaseRequest(
           "/rest/v1/driver_delivery_requests?select=id,order_id,invoice_number,sheet_name,driver_name,requested_at,status&order=requested_at.asc",
           { headers: serviceHeaders }
-        , env);
+        );
         const allDeliveryRequests = await requestsResponse.json().catch(function() {
           return null;
         });
@@ -2940,7 +2931,7 @@ var worker_default = {
             headers: Object.assign({}, H, { Prefer: "return=representation" }),
             body: JSON.stringify({ p_request_id: requestId })
           }
-        , env);
+        );
         const approvalRaw = await approvalRes.text().catch(function() {
           return "";
         });
@@ -3002,8 +2993,8 @@ var worker_default = {
         const lookupPath = "/rest/v1/orders?order_number=eq." + encodeURIComponent(orderNumber) + "&select=id,order_number,sheet_name,delivery_date,phone,customer_name&limit=1000";
         const archiveLookupPath = "/rest/v1/master_orders_archive?order_number=eq." + encodeURIComponent(orderNumber) + "&select=id,order_number,sheet_name,delivery_date,phone,customer_name&limit=1000";
         const [ordersResp, archiveResp] = await Promise.all([
-          supabaseRequest(lookupPath, { headers: H }, env),
-          supabaseRequest(archiveLookupPath, { headers: H }, env)
+          supabaseRequest(lookupPath, { headers: H }),
+          supabaseRequest(archiveLookupPath, { headers: H })
         ]);
         const [ordersRows, archiveRows] = await Promise.all([
           ordersResp.json().catch(function() {
@@ -3128,7 +3119,7 @@ var worker_default = {
               method: "PATCH",
               headers: H,
               body: JSON.stringify(ordersPatch)
-            }, env);
+            });
             const patchBody = await patchResponse.json().catch(function() { return null; });
             if (!patchResponse.ok) {
               return json({
@@ -3139,7 +3130,7 @@ var worker_default = {
               }, 502);
             }
             // Re-read target rows; PATCH response counts alone do not confirm persisted values.
-            const verifyResponse = await supabaseRequest("/rest/v1/orders?" + ordersFilter + "&select=*", { headers: H }, env);
+            const verifyResponse = await supabaseRequest("/rest/v1/orders?" + ordersFilter + "&select=*", { headers: H });
             const verifyRows = await verifyResponse.json().catch(function() { return null; });
             if (!verifyResponse.ok || !Array.isArray(verifyRows)) {
               return json({
@@ -3179,7 +3170,7 @@ var worker_default = {
           if (!targetIsDelivered) {
             return json({ error: "\u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629 \u0645\u0648\u062C\u0648\u062F\u0629 \u0641\u064A \u0627\u0644\u0623\u0631\u0634\u064A\u0641 \u0641\u0642\u0637 \u0648\u0644\u0627 \u062A\u0648\u062C\u062F \u0646\u0633\u062E\u0629 \u0646\u0634\u0637\u0629 \u0639\u0646\u062F \u0627\u0644\u0645\u0646\u0627\u062F\u064A\u0628 \u0644\u0625\u0639\u0627\u062F\u062A\u0647\u0627 \u0625\u0644\u0649 \u0642\u064A\u062F \u0627\u0644\u062A\u0648\u0635\u064A\u0644. \u0644\u0645 \u064A\u062A\u0645 \u0627\u0639\u062A\u0645\u0627\u062F \u0627\u0644\u062A\u0639\u062F\u064A\u0644.", updated_orders: 0, updated_archive: 0 }, 409);
           }
-          const response = await supabaseRequest("/rest/v1/master_orders_archive?" + archiveFilter, { method: "PATCH", headers: H, body: JSON.stringify(archivePatch) }, env);
+          const response = await supabaseRequest("/rest/v1/master_orders_archive?" + archiveFilter, { method: "PATCH", headers: H, body: JSON.stringify(archivePatch) });
           updatedArchive = await response.json().catch(function() {
             return null;
           });
@@ -3232,14 +3223,14 @@ var worker_default = {
           driverPatch.paid_in_advance = true;
           archivePatch.paid_in_advance = true;
         }
-        const r1 = await supabaseRequest("/rest/v1/orders?order_number=eq." + encodeURIComponent(orderNumber), { method: "PATCH", headers: H, body: JSON.stringify(driverPatch) }, env);
+        const r1 = await supabaseRequest("/rest/v1/orders?order_number=eq." + encodeURIComponent(orderNumber), { method: "PATCH", headers: H, body: JSON.stringify(driverPatch) });
         if (!r1.ok) {
           const e1 = await r1.json().catch(function() {
             return null;
           });
           return json({ error: e1 && (e1.message || e1.hint || e1.error) || "\u062A\u0639\u0630\u0631 \u062A\u062D\u062F\u064A\u062B \u0646\u0633\u062E \u0627\u0644\u0637\u0644\u0628\u0627\u062A" }, 502);
         }
-        const r2 = await supabaseRequest("/rest/v1/master_orders_archive?order_number=eq." + encodeURIComponent(orderNumber), { method: "PATCH", headers: H, body: JSON.stringify(archivePatch) }, env);
+        const r2 = await supabaseRequest("/rest/v1/master_orders_archive?order_number=eq." + encodeURIComponent(orderNumber), { method: "PATCH", headers: H, body: JSON.stringify(archivePatch) });
         if (!r2.ok) {
           const e2 = await r2.json().catch(function() {
             return null;
@@ -3272,14 +3263,14 @@ var worker_default = {
           driverPatch.paid_in_advance = true;
           archivePatch.paid_in_advance = true;
         }
-        const r1 = await supabaseRequest("/rest/v1/orders?order_number=eq." + encodeURIComponent(orderNumber), { method: "PATCH", headers: H, body: JSON.stringify(driverPatch) }, env);
+        const r1 = await supabaseRequest("/rest/v1/orders?order_number=eq." + encodeURIComponent(orderNumber), { method: "PATCH", headers: H, body: JSON.stringify(driverPatch) });
         if (!r1.ok) {
           const e1 = await r1.json().catch(function() {
             return null;
           });
           return json({ error: e1 && (e1.message || e1.hint || e1.error) || "\u062A\u0639\u0630\u0631 \u062A\u062D\u062F\u064A\u062B \u0646\u0633\u062E \u0627\u0644\u0637\u0644\u0628\u0627\u062A" }, 502);
         }
-        const r2 = await supabaseRequest("/rest/v1/master_orders_archive?order_number=eq." + encodeURIComponent(orderNumber), { method: "PATCH", headers: H, body: JSON.stringify(archivePatch) }, env);
+        const r2 = await supabaseRequest("/rest/v1/master_orders_archive?order_number=eq." + encodeURIComponent(orderNumber), { method: "PATCH", headers: H, body: JSON.stringify(archivePatch) });
         if (!r2.ok) {
           const e2 = await r2.json().catch(function() {
             return null;
@@ -3305,7 +3296,7 @@ var worker_default = {
         const H = { apikey: svc, Authorization: "Bearer " + svc };
         async function dedupeTable(table, withSheet) {
           const cols = withSheet ? "id,order_number,sheet_name" : "id,order_number";
-          const res = await supabaseRequest("/rest/v1/" + table + "?select=" + cols + "&order=id.asc", { headers: H }, env);
+          const res = await supabaseRequest("/rest/v1/" + table + "?select=" + cols + "&order=id.asc", { headers: H });
           const rows = await res.json().catch(function() {
             return [];
           });
@@ -3317,7 +3308,7 @@ var worker_default = {
           }
           const del = rows.filter((r) => keep.get((withSheet ? String(r.sheet_name) + "|" : "") + String(r.order_number)) !== r.id).map((r) => r.id);
           if (!del.length) return { removed: 0 };
-          const dres = await supabaseRequest("/rest/v1/" + table + "?id=in.(" + del.join(",") + ")", { method: "DELETE", headers: H }, env);
+          const dres = await supabaseRequest("/rest/v1/" + table + "?id=in.(" + del.join(",") + ")", { method: "DELETE", headers: H });
           return { removed: del.length, ok: dres.ok };
         }
         __name(dedupeTable, "dedupeTable");
@@ -3373,7 +3364,7 @@ var worker_default = {
         const H = { apikey: svc, Authorization: "Bearer " + svc, "Content-Type": "application/json", Prefer: "return=representation" };
         let query = "/rest/v1/orders?order_number=eq." + encodeURIComponent(orderNumber) + "&select=id,order_number,sheet_name,delivery_date,created_at";
         if (!allSheets) query += "&sheet_name=eq." + encodeURIComponent(sheetName);
-        const findResp = await supabaseRequest(query, { headers: H }, env);
+        const findResp = await supabaseRequest(query, { headers: H });
         const found = await findResp.json().catch(function() {
           return null;
         });
@@ -3391,14 +3382,14 @@ var worker_default = {
           return Number.isInteger(id) && id > 0;
         });
         if (!ids.length) return json({ error: "\u062A\u0639\u0630\u0631 \u062A\u062D\u062F\u064A\u062F \u0645\u0639\u0631\u0641\u0627\u062A \u0627\u0644\u0646\u0633\u062E\u061B \u0644\u0645 \u064A\u062A\u0645 \u062D\u0630\u0641 \u0623\u064A \u0634\u064A\u0621." }, 409);
-        const departureResp = await supabaseRequest("/rest/v1/driver_departures?order_id=in.(" + ids.join(",") + ")", { method: "DELETE", headers: H }, env);
+        const departureResp = await supabaseRequest("/rest/v1/driver_departures?order_id=in.(" + ids.join(",") + ")", { method: "DELETE", headers: H });
         if (!departureResp.ok && departureResp.status !== 404) {
           const err = await departureResp.json().catch(function() {
             return {};
           });
           return json({ error: "\u062A\u0639\u0630\u0631 \u0625\u0632\u0627\u0644\u0629 \u0633\u062C\u0644 \u062A\u062D\u0631\u0643 \u0627\u0644\u0645\u0646\u062F\u0648\u0628\u061B \u0644\u0645 \u064A\u062A\u0645 \u0627\u0644\u0633\u062D\u0628.", details: err }, 502);
         }
-        const delResp = await supabaseRequest("/rest/v1/orders?id=in.(" + ids.join(",") + ")", { method: "DELETE", headers: H }, env);
+        const delResp = await supabaseRequest("/rest/v1/orders?id=in.(" + ids.join(",") + ")", { method: "DELETE", headers: H });
         const removedRows = await delResp.json().catch(function() {
           return null;
         });
@@ -3428,8 +3419,8 @@ var worker_default = {
         if (!serviceKey) return json({ error: "\u0645\u0641\u062A\u0627\u062D \u0627\u0644\u062E\u062F\u0645\u0629 \u063A\u064A\u0631 \u0645\u0636\u0628\u0648\u0637 \u0641\u064A \u0623\u0633\u0631\u0627\u0631 Worker" }, 500);
         const H = { apikey: serviceKey, Authorization: "Bearer " + serviceKey, "Content-Type": "application/json", Prefer: "return=representation" };
         const [ordersResp, archiveResp] = await Promise.all([
-          supabaseRequest("/rest/v1/orders?order_number=eq." + encodeURIComponent(orderNumber) + "&select=id,order_number,sheet_name,delivery_date,phone,customer_name&limit=1000", { headers: H }, env),
-          supabaseRequest("/rest/v1/master_orders_archive?order_number=eq." + encodeURIComponent(orderNumber) + "&select=id,order_number,sheet_name,delivery_date,phone,customer_name&limit=1000", { headers: H }, env)
+          supabaseRequest("/rest/v1/orders?order_number=eq." + encodeURIComponent(orderNumber) + "&select=id,order_number,sheet_name,delivery_date,phone,customer_name&limit=1000", { headers: H }),
+          supabaseRequest("/rest/v1/master_orders_archive?order_number=eq." + encodeURIComponent(orderNumber) + "&select=id,order_number,sheet_name,delivery_date,phone,customer_name&limit=1000", { headers: H })
         ]);
         const [ordersRows, archiveRows] = await Promise.all([
           ordersResp.json().catch(function() {
@@ -3479,14 +3470,14 @@ var worker_default = {
           return Number.isInteger(id) && id > 0;
         });
         if (orderIds.length) {
-          const depRes = await supabaseRequest("/rest/v1/driver_departures?order_id=in.(" + orderIds.join(",") + ")", { method: "DELETE", headers: H }, env);
+          const depRes = await supabaseRequest("/rest/v1/driver_departures?order_id=in.(" + orderIds.join(",") + ")", { method: "DELETE", headers: H });
           if (!depRes.ok && depRes.status !== 404) {
             const detail = await depRes.json().catch(function() {
               return {};
             });
             return json({ error: "\u062A\u0639\u0630\u0631 \u062A\u0646\u0638\u064A\u0641 \u0633\u062C\u0644 \u062D\u0631\u0643\u0629 \u0627\u0644\u0645\u0646\u062F\u0648\u0628\u061B \u0644\u0645 \u064A\u062A\u0645 \u062D\u0630\u0641 \u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629.", details: detail }, 502);
           }
-          const approvalRes = await supabaseRequest("/rest/v1/driver_delivery_requests?order_id=in.(" + orderIds.join(",") + ")", { method: "DELETE", headers: H }, env);
+          const approvalRes = await supabaseRequest("/rest/v1/driver_delivery_requests?order_id=in.(" + orderIds.join(",") + ")", { method: "DELETE", headers: H });
           if (!approvalRes.ok && approvalRes.status !== 404) {
             const detail = await approvalRes.json().catch(function() {
               return {};
@@ -3497,7 +3488,7 @@ var worker_default = {
         let deletedArchive = [];
         let deletedOrders = [];
         if (archiveIds.length) {
-          const ar = await supabaseRequest("/rest/v1/master_orders_archive?id=in.(" + archiveIds.join(",") + ")", { method: "DELETE", headers: H }, env);
+          const ar = await supabaseRequest("/rest/v1/master_orders_archive?id=in.(" + archiveIds.join(",") + ")", { method: "DELETE", headers: H });
           deletedArchive = await ar.json().catch(function() {
             return null;
           });
@@ -3506,7 +3497,7 @@ var worker_default = {
           }
         }
         if (orderIds.length) {
-          const od = await supabaseRequest("/rest/v1/orders?id=in.(" + orderIds.join(",") + ")", { method: "DELETE", headers: H }, env);
+          const od = await supabaseRequest("/rest/v1/orders?id=in.(" + orderIds.join(",") + ")", { method: "DELETE", headers: H });
           deletedOrders = await od.json().catch(function() {
             return null;
           });
@@ -3539,7 +3530,7 @@ var worker_default = {
         const findResp = await supabaseRequest(
           "/rest/v1/orders?order_number=eq." + encodeURIComponent(orderNumber) + "&select=id,order_number",
           { headers: svcHeaders }
-        , env);
+        );
         const found = await findResp.json().catch(function() {
           return null;
         });
@@ -3558,7 +3549,7 @@ var worker_default = {
           await supabaseRequest(
             "/rest/v1/driver_departures?order_id=in.(" + orderIds.join(",") + ")",
             { method: "DELETE", headers: svcHeaders }
-          , env);
+          );
         }
         const delResp = await supabaseRequest(
           "/rest/v1/orders?order_number=eq." + encodeURIComponent(orderNumber),
@@ -3566,7 +3557,7 @@ var worker_default = {
             method: "DELETE",
             headers: Object.assign({}, svcHeaders, { Prefer: "return=representation" })
           }
-        , env);
+        );
         if (!delResp.ok) {
           const delErr = await delResp.json().catch(function() {
             return null;
@@ -3578,7 +3569,7 @@ var worker_default = {
         await supabaseRequest(
           "/rest/v1/master_orders_archive?order_number=eq." + encodeURIComponent(orderNumber),
           { method: "DELETE", headers: svcHeaders }
-        , env);
+        );
         return json({
           success: true,
           deleted: orderNumber,
@@ -3593,7 +3584,7 @@ var worker_default = {
         const r = await supabaseRequest(
           "/rest/v1/master_orders_archive?select=order_number,customer_name,phone,emirate,area,total,note,payment_method,delivery_status,paid_in_advance,bank_transfer_received,updated_at&order=updated_at.desc&limit=2000",
           { headers: { apikey: svc, Authorization: "Bearer " + svc } }
-        , env);
+        );
         const rows = await r.json().catch(function() {
           return null;
         });
@@ -3628,7 +3619,7 @@ var worker_default = {
         const r1 = await supabaseRequest(
           "/rest/v1/orders?order_number=eq." + encoded,
           { method: "PATCH", headers: H, body: JSON.stringify(patch) }
-        , env);
+        );
         const d1 = await r1.json().catch(function() {
           return null;
         });
@@ -3643,7 +3634,7 @@ var worker_default = {
         const r2 = await supabaseRequest(
           "/rest/v1/master_orders_archive?order_number=eq." + encoded,
           { method: "PATCH", headers: H, body: JSON.stringify(patch) }
-        , env);
+        );
         const d2 = await r2.json().catch(function() {
           return null;
         });
@@ -3702,7 +3693,7 @@ var worker_default = {
         });
         if (clean.length) {
           const H = { apikey: svc, Authorization: "Bearer " + svc, "Content-Type": "application/json", Prefer: "resolution=merge-duplicates,return=minimal" };
-          const up = await supabaseRequest("/rest/v1/scheduled_collections?on_conflict=id", { method: "POST", headers: H, body: JSON.stringify(clean) }, env);
+          const up = await supabaseRequest("/rest/v1/scheduled_collections?on_conflict=id", { method: "POST", headers: H, body: JSON.stringify(clean) });
           if (!up.ok) {
             const eu = await up.json().catch(function() {
               return null;
@@ -3717,7 +3708,7 @@ var worker_default = {
         if (secret !== env.EXCEL_SYNC_SECRET) return json({ error: "\u063A\u064A\u0631 \u0645\u0635\u0631\u062D" }, 401);
         const svc = String(env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
         if (!svc) return json({ error: "\u0645\u0641\u062A\u0627\u062D \u0627\u0644\u062E\u062F\u0645\u0629 \u063A\u064A\u0631 \u0645\u0636\u0628\u0648\u0637" }, 500);
-        const r = await supabaseRequest("/rest/v1/scheduled_collections?select=*&order=date.asc", { headers: { apikey: svc, Authorization: "Bearer " + svc } }, env);
+        const r = await supabaseRequest("/rest/v1/scheduled_collections?select=*&order=date.asc", { headers: { apikey: svc, Authorization: "Bearer " + svc } });
         const rows = await r.json().catch(function() {
           return null;
         });
@@ -3729,7 +3720,7 @@ var worker_default = {
         if (auth.error) return json({ error: auth.error }, auth.status);
         const svc = String(env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
         if (!svc) return json({ error: "\u0645\u0641\u062A\u0627\u062D \u0627\u0644\u062E\u062F\u0645\u0629 \u063A\u064A\u0631 \u0645\u0636\u0628\u0648\u0637" }, 500);
-        const r = await supabaseRequest("/rest/v1/scheduled_collections?select=*&order=date.asc", { headers: { apikey: svc, Authorization: "Bearer " + svc } }, env);
+        const r = await supabaseRequest("/rest/v1/scheduled_collections?select=*&order=date.asc", { headers: { apikey: svc, Authorization: "Bearer " + svc } });
         const rows = await r.json().catch(function() {
           return null;
         });
@@ -3754,7 +3745,7 @@ var worker_default = {
           method: "POST",
           headers: { apikey: svc, Authorization: "Bearer " + svc, "Content-Type": "application/json", Prefer: "resolution=merge-duplicates,return=minimal" },
           body: JSON.stringify(row)
-        }, env);
+        });
         if (!r.ok) {
           const e = await r.json().catch(function() {
             return null;
