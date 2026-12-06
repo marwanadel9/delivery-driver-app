@@ -1383,7 +1383,7 @@ var worker_default = {
         }
         const sheet = auth.driver.sheet_name;
         const dubaiDay = dubaiDateKey(/* @__PURE__ */ new Date());
-        const ordersPath = "/rest/v1/orders?sheet_name=eq." + encodeURIComponent(sheet) + "&select=*&delivery_date=gte." + encodeURIComponent(dubaiDay) + "&order=delivery_date.asc,created_at.asc";
+        const ordersPath = "/rest/v1/orders?sheet_name=eq." + encodeURIComponent(sheet) + "&select=*&delivery_date=eq." + encodeURIComponent(dubaiDay) + "&order=created_at.asc";
         const ordersResponse = await supabaseRequest(
           ordersPath,
           {
@@ -1397,6 +1397,18 @@ var worker_default = {
           return [];
         });
         if (!ordersResponse.ok) {
+          const safeOrdersError = orders && typeof orders === "object" ? {
+            code: orders.code || null,
+            message: orders.message || null,
+            details: orders.details || null,
+            hint: orders.hint || null
+          } : { message: String(orders).slice(0, 500) };
+          console.error("driver orders query failed", {
+            status: ordersResponse.status,
+            sheet,
+            delivery_date: dubaiDay,
+            error: safeOrdersError
+          });
           return json(
             {
               error: "\u062A\u0639\u0630\u0631 \u062A\u062D\u0645\u064A\u0644 \u0627\u0644\u0637\u0644\u0628\u0627\u062A"
@@ -1412,7 +1424,7 @@ var worker_default = {
           if (invoiceNumbers.length) {
             const winnerHeaders = { apikey: winnerServiceKey };
             if (!winnerServiceKey.startsWith("sb_secret_")) winnerHeaders.Authorization = "Bearer " + winnerServiceKey;
-            const winnerPath = "/rest/v1/delivery_winners?delivery_date=gte." + encodeURIComponent(dubaiDay) + "&invoice_number=in.(" + invoiceNumbers.map(function(value) {
+            const winnerPath = "/rest/v1/delivery_winners?delivery_date=eq." + encodeURIComponent(dubaiDay) + "&invoice_number=in.(" + invoiceNumbers.map(function(value) {
               return encodeURIComponent(value);
             }).join(",") + ")&select=invoice_number,delivery_date,order_id,sheet_name,driver_user_id,driver_name,accepted_at&limit=10000";
             const winnerResponse = await supabaseRequest(winnerPath, { headers: winnerHeaders }, env);
