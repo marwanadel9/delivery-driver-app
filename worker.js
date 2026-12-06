@@ -1574,8 +1574,8 @@ var worker_default = {
             auth.status
           );
         }
-        const serviceKey = String(env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
-        const masterReadHeaders = serviceKey ? { apikey: serviceKey, Authorization: "Bearer " + serviceKey } : { apikey: env.SUPABASE_ANON_KEY, Authorization: "Bearer " + auth.token };
+        // Use the shared key builder so sb_secret_* keys are not sent as Bearer tokens.
+        const masterReadHeaders = await farujServiceHeaders(env);
         const pageSize = 250;
         const activeAfter = readCursor("active_after");
         const archiveAfter = readCursor("archive_after");
@@ -2592,11 +2592,12 @@ var worker_default = {
         if (numbers.length > 80) {
           return json({ success: false, error: "\u0627\u0644\u062D\u062F \u0627\u0644\u0623\u0642\u0635\u0649 80 \u0631\u0642\u0645 \u0641\u0627\u062A\u0648\u0631\u0629 \u0641\u064A \u0627\u0644\u0637\u0644\u0628" }, 400);
         }
-        const serviceKey = String(env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
-        if (!serviceKey) {
-          return json({ success: false, error: "\u0645\u0641\u062A\u0627\u062D \u062E\u062F\u0645\u0629 \u0642\u0627\u0639\u062F\u0629 \u0627\u0644\u0628\u064A\u0627\u0646\u0627\u062A \u063A\u064A\u0631 \u0645\u0636\u0628\u0648\u0637 \u0641\u064A Worker" }, 500);
+        let headers;
+        try {
+          headers = await farujServiceHeaders(env);
+        } catch (keyError) {
+          return json({ success: false, error: keyError && keyError.message || "مفتاح خدمة قاعدة البيانات غير مضبوط في Worker" }, 500);
         }
-        const headers = { apikey: serviceKey, Authorization: "Bearer " + serviceKey };
         const inFilter = "(" + numbers.join(",") + ")";
         const tables = ["orders", "master_orders_archive"];
         const revisions = /* @__PURE__ */ new Map();
