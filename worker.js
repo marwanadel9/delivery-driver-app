@@ -3322,83 +3322,109 @@ var worker_default = {
         const body = await request.json().catch(function () { return null; });
         const orderNumber = String(body && body.order_number || "").trim();
         const deliveryDate = String(body && body.delivery_date || "").slice(0, 10);
-        if (!orderNumber || !/^[a-zA-Z0-9_-]{1,80}$/.test(orderNumber) ||
-            !/^\d{4}-\d{2}-\d{2}$/.test(deliveryDate)) {
+        if (!orderNumber || !/^[a-zA-Z0-9_-]{1,80}$/.test(orderNumber) || !/^\d{4}-\d{2}-\d{2}$/.test(deliveryDate))
           return json({ success: false, error: "رقم الفاتورة أو تاريخ التوصيل غير صحيح؛ لم يتم تغيير أي بيانات" }, 400);
-        }
         const parsedDate = new Date(deliveryDate + "T00:00:00Z");
-        if (!Number.isFinite(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== deliveryDate) {
+        if (!Number.isFinite(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== deliveryDate)
           return json({ success: false, error: "تاريخ التوصيل غير صالح؛ لم يتم تغيير أي بيانات" }, 400);
-        }
-        const dubaiToday = new Date(Date.now() + 4 * 3600 * 1000).toISOString().slice(0, 10);
-        if (deliveryDate <= dubaiToday) {
-          return json({ success: false, error: "إذن الرفع مخصص لفواتير الأيام القادمة فقط؛ لم يتم تغيير أي بيانات", delivery_date: deliveryDate, dubai_today: dubaiToday }, 409);
-        }
-        // Explicit master release acknowledgement only: no invoice row is inserted, updated, or deleted here.
-        return json({
-          success: true,
-          released: true,
-          order_number: orderNumber,
-          delivery_date: deliveryDate,
-          release_revision: Date.now(),
-          database_changed: false
-        });
+        const today = dubaiDateKey(new Date());
+        if (!isFutureDeliveryDate(deliveryDate, today))
+          return json({ success: false, error: "إذن الرفع مخصص لفواتير الأيام القادمة فقط؛ لم يتم تغيير أي بيانات", delivery_date: deliveryDate, dubai_today: today }, 409);
+        const svc = String(env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+        if (!svc) return json({ success: false, error: "مفتاح قاعدة البيانات غير مضبوط في أسرار Worker" }, 500);
+        const H = { apikey: svc, Authorization: "Bearer " + svc, "Content-Type": "application/json", Prefer: "return=representation" };
+        const key = "order_number=eq." + encodeURIComponent(orderNumber) + "&delivery_date=eq." + encodeURIComponent(deliveryDate);
+        const getResp = await supabaseRequest("/rest/v1/faruj_future_invoice_withdrawals?select=id,status,release_revision&" + key + "&order=id.desc&limit=1", { headers: H });
+        const existing = await getResp.json().catch(function () { return null; });
+        if (!getResp.ok || !Array.isArray(existing)) return json({ success: false, error: "تعذر قراءة سجل إذن الرفع؛ لم يتم إعلان النجاح", details: existing }, 502);
+        const current = existing[0] || null;
+        const revision = Math.max(0, Number(current && current.release_revision) || 0) + 1;
+        const now = new Date().toISOString();
+        const payload = { order_number: orderNumber, delivery_date: deliveryDate, status: "released", release_revision: revision, released_at: now, withdrawn_at: null, requested_by: String(auth.master && auth.master.email || "master"), updated_at: now };
+        let writeResp;
+        if (current) writeResp = await supabaseRequest("/rest/v1/faruj_future_invoice_withdrawals?id=eq." + encodeURIComponent(current.id), { method: "PATCH", headers: H, body: JSON.stringify(payload) });
+        else writeResp = await supabaseRequest("/rest/v1/faruj_future_invoice_withdrawals", { method: "POST", headers: H, body: JSON.stringify(payload) });
+        const written = await writeResp.json().catch(function () { return null; });
+        if (!writeResp.ok || !Array.isArray(written) || !written.length)
+          return json({ success: false, released: false, error: "تعذر حفظ إذن الرفع في سجل الفواتير المستقبلية؛ لم يتم إعلان النجاح", details: written }, 502);
+        return json({ success: true, released: true, order_number: orderNumber, delivery_date: deliveryDate, release_revision: revision, database_changed: true, record_id: written[0].id });
       }
       if (path === "/api/master/order/recall-future" && request.method === "POST") {
         const auth = await requireMaster(request, env);
         if (auth.error) return json({ error: auth.error }, auth.status);
-        const body = await request.json().catch(function() {
-          return {};
-        });
+        const body = await request.json().catch(function() { return {}; });
         const orderNumber = String(body.order_number || "").trim();
         const sheetName = String(body.sheet_name || "").trim();
         const requestedDate = String(body.delivery_date || "").slice(0, 10);
         const allSheets = sheetName.toUpperCase() === "ALL";
-        if (!orderNumber || !/^[a-zA-Z0-9_-]{1,80}$/.test(orderNumber) || !sheetName || !/^\d{4}-\d{2}-\d{2}$/.test(requestedDate)) {
-          return json({ error: "\u0628\u064A\u0627\u0646\u0627\u062A \u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629 \u0623\u0648 \u062A\u0627\u0631\u064A\u062E \u0627\u0644\u062A\u0648\u0635\u064A\u0644 \u063A\u064A\u0631 \u0635\u062D\u064A\u062D\u0629" }, 400);
-        }
-        const dubaiToday = new Date(Date.now() + 4 * 3600 * 1e3).toISOString().slice(0, 10);
-        if (requestedDate <= dubaiToday) return json({ error: "\u0627\u0644\u0633\u062D\u0628 \u0645\u0633\u0645\u0648\u062D \u0644\u0644\u0641\u0648\u0627\u062A\u064A\u0631 \u0627\u0644\u0645\u0633\u062A\u0642\u0628\u0644\u064A\u0629 \u0641\u0642\u0637", requested_date: requestedDate, dubai_today: dubaiToday }, 409);
+        if (!orderNumber || !/^[a-zA-Z0-9_-]{1,80}$/.test(orderNumber) || !sheetName || !/^\d{4}-\d{2}-\d{2}$/.test(requestedDate))
+          return json({ success: false, error: "بيانات الفاتورة أو تاريخ التوصيل غير صحيحة" }, 400);
+        const today = dubaiDateKey(new Date());
+        if (!isFutureDeliveryDate(requestedDate, today))
+          return json({ success: false, error: "السحب مسموح للفواتير المستقبلية فقط", requested_date: requestedDate, dubai_today: today }, 409);
         const svc = String(env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
-        if (!svc) return json({ error: "\u0645\u0641\u062A\u0627\u062D SUPABASE_SERVICE_ROLE_KEY \u063A\u064A\u0631 \u0645\u0636\u0628\u0648\u0637 \u0641\u064A \u0623\u0633\u0631\u0627\u0631 Worker" }, 500);
+        if (!svc) return json({ success: false, error: "مفتاح SUPABASE_SERVICE_ROLE_KEY غير مضبوط في أسرار Worker" }, 500);
         const H = { apikey: svc, Authorization: "Bearer " + svc, "Content-Type": "application/json", Prefer: "return=representation" };
-        let query = "/rest/v1/orders?order_number=eq." + encodeURIComponent(orderNumber) + "&select=id,order_number,sheet_name,delivery_date,created_at";
+        const key = "order_number=eq." + encodeURIComponent(orderNumber) + "&delivery_date=eq." + encodeURIComponent(requestedDate);
+        const logResp = await supabaseRequest("/rest/v1/faruj_future_invoice_withdrawals?select=id,status,release_revision,snapshot_orders,snapshot_archive&" + key + "&order=id.desc&limit=1", { headers: H });
+        const logRows = await logResp.json().catch(function() { return null; });
+        if (!logResp.ok || !Array.isArray(logRows)) return json({ success: false, withdrawn: false, error: "تعذر قراءة سجل السحب؛ لم يتم تغيير أي فاتورة", details: logRows }, 502);
+        const log = logRows[0] || null;
+        if (log && log.status === "withdrawn")
+          return json({ success: true, withdrawn: true, already_withdrawn: true, removed: 0, order_number: orderNumber, delivery_date: requestedDate, release_revision: Math.max(1, Number(log.release_revision) || 1), archive_preserved: true });
+        let query = "/rest/v1/orders?order_number=eq." + encodeURIComponent(orderNumber) + "&select=*";
         if (!allSheets) query += "&sheet_name=eq." + encodeURIComponent(sheetName);
         const findResp = await supabaseRequest(query, { headers: H });
-        const found = await findResp.json().catch(function() {
-          return null;
-        });
-        if (!findResp.ok || !Array.isArray(found)) return json({ error: "\u062A\u0639\u0630\u0631 \u0627\u0644\u0628\u062D\u062B \u0639\u0646 \u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629 \u0641\u064A \u062C\u062F\u0648\u0644 orders", details: found }, 502);
+        const found = await findResp.json().catch(function() { return null; });
+        if (!findResp.ok || !Array.isArray(found)) return json({ success: false, withdrawn: false, error: "تعذر البحث عن الفاتورة في جدول orders", details: found }, 502);
         const futureRows = found.filter(function(row) {
           const savedDate = String(row.delivery_date || "").slice(0, 10);
-          return savedDate === requestedDate && savedDate > dubaiToday && (allSheets || String(row.sheet_name || "") === sheetName);
+          return savedDate === requestedDate && savedDate > today && (allSheets || String(row.sheet_name || "") === sheetName);
         });
         if (!futureRows.length) {
-          return json({ error: "\u0644\u0645 \u0623\u062C\u062F \u0646\u0633\u062E\u0629 \u0645\u0633\u062A\u0642\u0628\u0644\u064A\u0629 \u0645\u0637\u0627\u0628\u0642\u0629 \u0641\u064A \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u0645\u0646\u0627\u062F\u064A\u0628\u061B \u0644\u0645 \u064A\u062A\u0645 \u062D\u0630\u0641 \u0623\u064A \u0634\u064A\u0621.", requested: { order_number: orderNumber, sheet_name: sheetName, delivery_date: requestedDate }, database_rows: found }, 404);
+          // Recovery path: previous attempt saved its snapshot and removed orders,
+          // but may have lost the final acknowledgement or departure cleanup.
+          if (log && log.status === "withdrawing" && Array.isArray(log.snapshot_orders) && log.snapshot_orders.length) {
+            const priorIds = log.snapshot_orders.map(function(row) { return Number(row.id); }).filter(function(id) { return Number.isInteger(id) && id > 0; });
+            if (priorIds.length) {
+              const cleanup = await supabaseRequest("/rest/v1/driver_departures?order_id=in.(" + priorIds.join(",") + ")", { method: "DELETE", headers: H });
+              if (!cleanup.ok && cleanup.status !== 404) return json({ success: false, withdrawn: false, error: "الفاتورة أزيلت سابقًا واللقطة محفوظة، لكن تعذر استكمال تنظيف سجلات المندوب. أعد المحاولة.", snapshot_saved: true }, 502);
+            }
+            const finish = await supabaseRequest("/rest/v1/faruj_future_invoice_withdrawals?id=eq." + encodeURIComponent(log.id), { method: "PATCH", headers: H, body: JSON.stringify({ status: "withdrawn", withdrawn_at: new Date().toISOString(), updated_at: new Date().toISOString() }) });
+            const finishData = await finish.json().catch(function() { return null; });
+            if (!finish.ok || !Array.isArray(finishData) || !finishData.length) return json({ success: false, withdrawn: false, error: "اللقطة محفوظة لكن تعذر تثبيت تأكيد السحب؛ أعد المحاولة.", snapshot_saved: true }, 502);
+            return json({ success: true, withdrawn: true, already_withdrawn: true, recovered: true, removed: 0, order_number: orderNumber, delivery_date: requestedDate, release_revision: Math.max(1, Number(log.release_revision) || 1), archive_preserved: true, snapshot_saved: true });
+          }
+          return json({ success: false, withdrawn: false, error: "لم أجد نسخة مستقبلية مطابقة في قائمة المناديب؛ لم يتم حذف أي شيء.", requested: { order_number: orderNumber, sheet_name: sheetName, delivery_date: requestedDate }, database_rows: found });
         }
-        const ids = futureRows.map(function(row) {
-          return Number(row.id);
-        }).filter(function(id) {
-          return Number.isInteger(id) && id > 0;
-        });
-        if (!ids.length) return json({ error: "\u062A\u0639\u0630\u0631 \u062A\u062D\u062F\u064A\u062F \u0645\u0639\u0631\u0641\u0627\u062A \u0627\u0644\u0646\u0633\u062E\u061B \u0644\u0645 \u064A\u062A\u0645 \u062D\u0630\u0641 \u0623\u064A \u0634\u064A\u0621." }, 409);
+        const ids = futureRows.map(function(row) { return Number(row.id); }).filter(function(id) { return Number.isInteger(id) && id > 0; });
+        if (!ids.length || ids.length !== futureRows.length) return json({ success: false, withdrawn: false, error: "تعذر تحديد كل معرفات النسخ؛ لم يتم السحب" }, 409);
+        // Persist a complete pre-delete snapshot first. Archive rows are intentionally preserved.
+        const archiveResp = await supabaseRequest("/rest/v1/master_orders_archive?order_number=eq." + encodeURIComponent(orderNumber) + "&select=*", { headers: H });
+        const archiveRows = await archiveResp.json().catch(function() { return null; });
+        if (!archiveResp.ok || !Array.isArray(archiveRows)) return json({ success: false, withdrawn: false, error: "تعذر قراءة الأرشيف؛ لم يتم سحب أي نسخة", details: archiveRows }, 502);
+        const revision = Math.max(0, Number(log && log.release_revision) || 0) + 1;
+        const now = new Date().toISOString();
+        const snapshotPayload = { order_number: orderNumber, delivery_date: requestedDate, status: "withdrawing", release_revision: revision, snapshot_orders: futureRows, snapshot_archive: archiveRows, requested_by: String(auth.master && auth.master.email || "master"), updated_at: now };
+        let snapshotResp;
+        if (log) snapshotResp = await supabaseRequest("/rest/v1/faruj_future_invoice_withdrawals?id=eq." + encodeURIComponent(log.id), { method: "PATCH", headers: H, body: JSON.stringify(snapshotPayload) });
+        else snapshotResp = await supabaseRequest("/rest/v1/faruj_future_invoice_withdrawals", { method: "POST", headers: H, body: JSON.stringify(snapshotPayload) });
+        const snapshotWritten = await snapshotResp.json().catch(function() { return null; });
+        if (!snapshotResp.ok || !Array.isArray(snapshotWritten) || !snapshotWritten.length) return json({ success: false, withdrawn: false, error: "تعذر حفظ النسخة الاحتياطية قبل السحب؛ لم يتم حذف أي فاتورة", details: snapshotWritten }, 502);
+        const delResp = await supabaseRequest("/rest/v1/orders?id=in.(" + ids.join(",") + ")", { method: "DELETE", headers: H });
+        const removedRows = await delResp.json().catch(function() { return null; });
+        if (!delResp.ok || !Array.isArray(removedRows) || removedRows.length !== ids.length)
+          return json({ success: false, withdrawn: false, error: "لم يكتمل سحب كل نسخ الفاتورة. تم الاحتفاظ باللقطة الاحتياطية ويمكن إعادة المحاولة بأمان.", removed: Array.isArray(removedRows) ? removedRows.length : 0, expected: ids.length, snapshot_saved: true }, 502);
         const departureResp = await supabaseRequest("/rest/v1/driver_departures?order_id=in.(" + ids.join(",") + ")", { method: "DELETE", headers: H });
         if (!departureResp.ok && departureResp.status !== 404) {
-          const err = await departureResp.json().catch(function() {
-            return {};
-          });
-          return json({ error: "\u062A\u0639\u0630\u0631 \u0625\u0632\u0627\u0644\u0629 \u0633\u062C\u0644 \u062A\u062D\u0631\u0643 \u0627\u0644\u0645\u0646\u062F\u0648\u0628\u061B \u0644\u0645 \u064A\u062A\u0645 \u0627\u0644\u0633\u062D\u0628.", details: err }, 502);
+          const err = await departureResp.json().catch(function() { return {}; });
+          return json({ success: false, withdrawn: false, error: "تمت إزالة الفاتورة لكن تعذر تنظيف سجلات تحرك المندوب؛ اللقطة محفوظة ويمكن إعادة المحاولة.", removed: removedRows.length, snapshot_saved: true, details: err }, 502);
         }
-        const delResp = await supabaseRequest("/rest/v1/orders?id=in.(" + ids.join(",") + ")", { method: "DELETE", headers: H });
-        const removedRows = await delResp.json().catch(function() {
-          return null;
-        });
-        if (!delResp.ok || !Array.isArray(removedRows) || removedRows.length !== ids.length) {
-          return json({ error: "\u062A\u0639\u0630\u0631 \u0633\u062D\u0628 \u0643\u0644 \u0646\u0633\u062E \u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629 \u0645\u0646 \u0627\u0644\u0645\u0646\u0627\u062F\u064A\u0628\u061B \u0644\u0645 \u064A\u062A\u0645 \u0627\u0639\u062A\u0628\u0627\u0631 \u0627\u0644\u0639\u0645\u0644\u064A\u0629 \u0646\u0627\u062C\u062D\u0629.", removed: Array.isArray(removedRows) ? removedRows.length : 0, expected: ids.length }, 502);
-        }
-        return json({ success: true, removed: removedRows.length, archive_preserved: true, order_number: orderNumber, sheet_names: Array.from(new Set(futureRows.map(function(row) {
-          return row.sheet_name;
-        }))), delivery_date: requestedDate });
+        const finishResp = await supabaseRequest("/rest/v1/faruj_future_invoice_withdrawals?id=eq." + encodeURIComponent(snapshotWritten[0].id), { method: "PATCH", headers: H, body: JSON.stringify({ status: "withdrawn", withdrawn_at: new Date().toISOString(), updated_at: new Date().toISOString() }) });
+        const finishRows = await finishResp.json().catch(function() { return null; });
+        if (!finishResp.ok || !Array.isArray(finishRows) || !finishRows.length)
+          return json({ success: false, withdrawn: false, error: "تمت إزالة نسخة المندوب وحُفظت اللقطة، لكن تعذر تثبيت حالة السحب. أعد المحاولة للتحقق.", removed: removedRows.length, snapshot_saved: true }, 502);
+        return json({ success: true, withdrawn: true, removed: removedRows.length, archive_preserved: true, order_number: orderNumber, sheet_names: Array.from(new Set(futureRows.map(function(row) { return row.sheet_name; }))), delivery_date: requestedDate, release_revision: revision, snapshot_saved: true });
       }
       if (path === "/api/master/order/delete-by-identity" && request.method === "POST") {
         const auth = await requireMaster(request, env);
